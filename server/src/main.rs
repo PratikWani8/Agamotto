@@ -67,8 +67,12 @@ async fn main() -> anyhow::Result<()> {
         broadcaster,
     )?);
 
-    // 5. Build Axum router with auth, rate limiting, CORS, body limits, timeouts, and security headers.
-    let app = build_router(AppState::new(engine));
+    // 5. Build AppState and provision initial admin account if configured & ledger has no users.
+    let state = AppState::new(engine);
+    state.auth.bootstrap_initial_admin()?;
+
+    // 6. Build Axum router with auth, RBAC, CSRF, rate limiting, CORS, body limits, timeouts, and security headers.
+    let app = build_router(state);
     let addr = SocketAddr::new(config.host, config.port);
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(
