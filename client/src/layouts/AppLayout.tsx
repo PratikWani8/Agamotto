@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Bell,
   ChevronRight,
+  Lock,
+  LogOut,
   Menu,
   Moon,
   PanelLeftClose,
@@ -20,6 +22,7 @@ import {
 import { findNavItem, navGroups } from '@/config/navigation';
 import { useRealtime } from '@/hooks/RealtimeContext';
 import { useSettings } from '@/hooks/SettingsContext';
+import { useAuth } from '@/auth/AuthContext';
 import { listApprovals } from '@/services/approvals.service';
 import { queryKeys } from '@/hooks/queryKeys';
 import { AgamottoLogo } from '@/components/AgamottoLogo';
@@ -48,7 +51,10 @@ function SidebarContent({
   onNavigate?: () => void;
 }) {
   const { settings } = useSettings();
-  const initials = settings.displayName
+  const { user } = useAuth();
+  const displayName = user?.display_name ?? settings.displayName;
+  const email = user?.email ?? settings.reviewerEmail;
+  const initials = displayName
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -161,10 +167,10 @@ function SidebarContent({
           {!collapsed && (
             <div className="min-w-0 flex-1 leading-tight">
               <div className="truncate text-xs font-semibold text-foreground">
-                {settings.displayName}
+                {displayName}
               </div>
               <div className="truncate text-[11px] text-muted-foreground">
-                {settings.reviewerEmail}
+                {email}
               </div>
             </div>
           )}
@@ -192,6 +198,7 @@ export function AppLayout() {
     markAllRead,
   } = useRealtime();
   const { settings, setTheme } = useSettings();
+  const { user, logout, authenticated } = useAuth();
 
   const approvalsQuery = useQuery({
     queryKey: queryKeys.approvals(1, 100),
@@ -463,7 +470,7 @@ export function AppLayout() {
                   aria-label="User menu"
                   className="flex h-8 w-8 items-center justify-center rounded-full bg-[#655FA6] text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity"
                 >
-                  {settings.displayName
+                  {(user?.display_name ?? settings.displayName)
                     .split(/\s+/)
                     .filter(Boolean)
                     .slice(0, 2)
@@ -473,11 +480,20 @@ export function AppLayout() {
               </PopoverTrigger>
               <PopoverContent className="w-60 p-2">
                 <div className="px-2.5 py-2 border-b border-border mb-1">
-                  <div className="text-xs font-semibold truncate">{settings.displayName}</div>
+                  <div className="text-xs font-semibold truncate">
+                    {user?.display_name ?? settings.displayName}
+                  </div>
                   <div className="text-[11px] text-muted-foreground truncate">
-                    {settings.reviewerEmail}
+                    {user?.email ?? settings.reviewerEmail}
                   </div>
                 </div>
+                <Link
+                  to="/security-settings"
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs hover:bg-accent"
+                >
+                  <Lock className="h-3.5 w-3.5 text-muted-foreground" />
+                  Account Security
+                </Link>
                 <Link
                   to="/settings"
                   className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs hover:bg-accent"
@@ -492,6 +508,16 @@ export function AppLayout() {
                   <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
                   Approval Queue
                 </Link>
+                {authenticated && (
+                  <button
+                    type="button"
+                    onClick={() => void logout()}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[#B4333D] hover:bg-[#D9535D]/10 dark:text-[#F17E87]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign out
+                  </button>
+                )}
               </PopoverContent>
             </Popover>
           </div>
