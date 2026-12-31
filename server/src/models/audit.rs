@@ -16,6 +16,7 @@ pub enum AuditCategory {
     Approval,
     Security,
     Integration,
+    Auth,
     System,
 }
 
