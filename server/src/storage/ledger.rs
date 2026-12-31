@@ -6,6 +6,10 @@ use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::auth::models::{
+    AuthSession, MfaChallenge, PasskeyChallenge, PasskeyCredentialRecord, PasswordResetRecord,
+    UserRecord,
+};
 use crate::errors::{AgamottoError, AppResult};
 use crate::models::{
     Agent, ApprovalRecord, ApprovalStatus, AuditCategory, AuditEvent, DecisionAction,
@@ -27,6 +31,20 @@ const POLICIES_TABLE: TableDefinition<&str, &str> = TableDefinition::new("polici
 const INTEGRATIONS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("integrations");
 const SYNC_OUTBOX_TABLE: TableDefinition<&str, &str> = TableDefinition::new("sync_outbox");
 const META_TABLE: TableDefinition<&str, &str> = TableDefinition::new("meta");
+
+// Local-only authoritative authentication tables (never sync secret fields to MongoDB).
+const AUTH_USERS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("auth_users");
+const AUTH_EMAIL_INDEX: TableDefinition<&str, &str> = TableDefinition::new("auth_user_email_index");
+const AUTH_SESSIONS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("auth_sessions");
+const AUTH_SESSION_TOKEN_INDEX: TableDefinition<&str, &str> =
+    TableDefinition::new("auth_session_token_index");
+const AUTH_MFA_CHALLENGES_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("auth_mfa_challenges");
+const AUTH_PASSWORD_RESETS_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("auth_password_resets");
+const AUTH_PASSKEYS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("auth_passkeys");
+const AUTH_PASSKEY_CHALLENGES_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("auth_passkey_challenges");
 
 const META_POLICY_VERSION: &str = "policy_version";
 const META_AUDIT_LAST_SEQ: &str = "audit_last_sequence";
@@ -100,6 +118,30 @@ impl LocalLedger {
                 .map_err(map_storage)?;
             let _ = write_txn
                 .open_table(SYNC_OUTBOX_TABLE)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_USERS_TABLE)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_EMAIL_INDEX)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_SESSIONS_TABLE)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_SESSION_TOKEN_INDEX)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_MFA_CHALLENGES_TABLE)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_PASSWORD_RESETS_TABLE)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_PASSKEYS_TABLE)
+                .map_err(map_storage)?;
+            let _ = write_txn
+                .open_table(AUTH_PASSKEY_CHALLENGES_TABLE)
                 .map_err(map_storage)?;
             let mut meta = write_txn.open_table(META_TABLE).map_err(map_storage)?;
             meta.insert(META_POLICY_VERSION, policy_version)
@@ -759,6 +801,290 @@ impl LocalLedger {
         }
         txn.commit().map_err(map_storage)?;
         Ok(())
+    }
+
+    // ---- Authentication Users (local-only secrets; safe metadata synced) ----
+    pub fn insert_user_unique(&self, user: &UserRecord) -> AppResult<()> {
+        self.ensure_available()?;
+        let email_key = user.email.trim().to_ascii_lowercase();
+        let encoded = serde_json::to_string(user).map_err(map_json)?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        {
+            let mut email_idx = txn.open_table(AUTH_EMAIL_INDEX).map_err(map_storage)?;
+            if email_idx
+                .get(email_key.as_str())
+                .map_err(map_storage)?
+                .is_some()
+            {
+                return Err(AgamottoError::Conflict(
+                    "An account with that email already exists".into(),
+                ));
+            }
+            let mut users = txn.open_table(AUTH_USERS_TABLE).map_err(map_storage)?;
+            users
+                .insert(user.user_id.as_str(), encoded.as_str())
+                .map_err(map_storage)?;
+            email_idx
+                .insert(email_key.as_str(), user.user_id.as_str())
+                .map_err(map_storage)?;
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(())
+    }
+
+    pub fn update_user(&self, user: &UserRecord) -> AppResult<()> {
+        self.ensure_available()?;
+        let email_key = user.email.trim().to_ascii_lowercase();
+        let encoded = serde_json::to_string(user).map_err(map_json)?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        {
+            let mut users = txn.open_table(AUTH_USERS_TABLE).map_err(map_storage)?;
+            users
+                .insert(user.user_id.as_str(), encoded.as_str())
+                .map_err(map_storage)?;
+            let mut email_idx = txn.open_table(AUTH_EMAIL_INDEX).map_err(map_storage)?;
+            email_idx
+                .insert(email_key.as_str(), user.user_id.as_str())
+                .map_err(map_storage)?;
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(())
+    }
+
+    pub fn get_user(&self, user_id: &str) -> AppResult<Option<UserRecord>> {
+        self.get_item(AUTH_USERS_TABLE, user_id)
+    }
+
+    pub fn get_user_by_email(&self, email: &str) -> AppResult<Option<UserRecord>> {
+        self.ensure_available()?;
+        let email_key = email.trim().to_ascii_lowercase();
+        let txn = self.db.begin_read().map_err(map_storage)?;
+        let idx = txn.open_table(AUTH_EMAIL_INDEX).map_err(map_storage)?;
+        let user_id = match idx.get(email_key.as_str()).map_err(map_storage)? {
+            Some(v) => v.value().to_string(),
+            None => return Ok(None),
+        };
+        let users = txn.open_table(AUTH_USERS_TABLE).map_err(map_storage)?;
+        match users.get(user_id.as_str()).map_err(map_storage)? {
+            Some(v) => Ok(Some(serde_json::from_str(v.value()).map_err(map_json)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_users(&self) -> AppResult<Vec<UserRecord>> {
+        let mut items: Vec<UserRecord> = self.list_items(AUTH_USERS_TABLE)?;
+        items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        Ok(items)
+    }
+
+    // ---- Auth Sessions (keyed strictly by SHA-256 token_hash; never synced) ----
+    pub fn upsert_auth_session(&self, session: &AuthSession) -> AppResult<()> {
+        self.ensure_available()?;
+        let encoded = serde_json::to_string(session).map_err(map_json)?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        {
+            let mut table = txn.open_table(AUTH_SESSIONS_TABLE).map_err(map_storage)?;
+            table
+                .insert(session.session_id.as_str(), encoded.as_str())
+                .map_err(map_storage)?;
+            let mut idx = txn
+                .open_table(AUTH_SESSION_TOKEN_INDEX)
+                .map_err(map_storage)?;
+            idx.insert(session.token_hash.as_str(), session.session_id.as_str())
+                .map_err(map_storage)?;
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(())
+    }
+
+    pub fn get_auth_session(&self, session_id: &str) -> AppResult<Option<AuthSession>> {
+        self.get_item(AUTH_SESSIONS_TABLE, session_id)
+    }
+
+    pub fn get_auth_session_by_token_hash(
+        &self,
+        token_hash: &str,
+    ) -> AppResult<Option<AuthSession>> {
+        self.ensure_available()?;
+        let txn = self.db.begin_read().map_err(map_storage)?;
+        let idx = txn
+            .open_table(AUTH_SESSION_TOKEN_INDEX)
+            .map_err(map_storage)?;
+        let sid = match idx.get(token_hash).map_err(map_storage)? {
+            Some(v) => v.value().to_string(),
+            None => return Ok(None),
+        };
+        let table = txn.open_table(AUTH_SESSIONS_TABLE).map_err(map_storage)?;
+        match table.get(sid.as_str()).map_err(map_storage)? {
+            Some(v) => Ok(Some(serde_json::from_str(v.value()).map_err(map_json)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_auth_sessions_for_user(&self, user_id: &str) -> AppResult<Vec<AuthSession>> {
+        let mut sessions: Vec<AuthSession> = self
+            .list_items::<AuthSession>(AUTH_SESSIONS_TABLE)?
+            .into_iter()
+            .filter(|s| s.user_id == user_id)
+            .collect();
+        sessions.sort_by(|a, b| b.last_activity_at.cmp(&a.last_activity_at));
+        Ok(sessions)
+    }
+
+    pub fn revoke_auth_session(
+        &self,
+        session_id: &str,
+        now: DateTime<Utc>,
+    ) -> AppResult<Option<AuthSession>> {
+        self.ensure_available()?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        let mut out = None;
+        {
+            let mut table = txn.open_table(AUTH_SESSIONS_TABLE).map_err(map_storage)?;
+            let existing_raw = table
+                .get(session_id)
+                .map_err(map_storage)?
+                .map(|v| v.value().to_string());
+            if let Some(raw) = existing_raw {
+                let mut session: AuthSession = serde_json::from_str(&raw).map_err(map_json)?;
+                session.revoked = true;
+                session.revoked_at = Some(now);
+                let encoded = serde_json::to_string(&session).map_err(map_json)?;
+                table
+                    .insert(session_id, encoded.as_str())
+                    .map_err(map_storage)?;
+                out = Some(session);
+            }
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(out)
+    }
+
+    pub fn revoke_all_user_sessions(
+        &self,
+        user_id: &str,
+        except_session_id: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> AppResult<usize> {
+        self.ensure_available()?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        let mut revoked_count = 0usize;
+        {
+            let mut table = txn.open_table(AUTH_SESSIONS_TABLE).map_err(map_storage)?;
+            let mut updates: Vec<(String, String)> = Vec::new();
+            for entry in table.iter().map_err(map_storage)? {
+                let (k, v) = entry.map_err(map_storage)?;
+                let mut session: AuthSession = serde_json::from_str(v.value()).map_err(map_json)?;
+                if session.user_id == user_id
+                    && !session.revoked
+                    && except_session_id != Some(session.session_id.as_str())
+                {
+                    session.revoked = true;
+                    session.revoked_at = Some(now);
+                    updates.push((
+                        k.value().to_string(),
+                        serde_json::to_string(&session).map_err(map_json)?,
+                    ));
+                }
+            }
+            for (k, v) in updates {
+                table.insert(k.as_str(), v.as_str()).map_err(map_storage)?;
+                revoked_count += 1;
+            }
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(revoked_count)
+    }
+
+    // ---- MFA Challenges (local-only) ----
+    pub fn upsert_mfa_challenge(&self, challenge: &MfaChallenge) -> AppResult<()> {
+        self.ensure_available()?;
+        let encoded = serde_json::to_string(challenge).map_err(map_json)?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        {
+            let mut table = txn
+                .open_table(AUTH_MFA_CHALLENGES_TABLE)
+                .map_err(map_storage)?;
+            table
+                .insert(challenge.token_hash.as_str(), encoded.as_str())
+                .map_err(map_storage)?;
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(())
+    }
+
+    pub fn get_mfa_challenge(&self, token_hash: &str) -> AppResult<Option<MfaChallenge>> {
+        self.get_item(AUTH_MFA_CHALLENGES_TABLE, token_hash)
+    }
+
+    // ---- Password Reset Tokens (local-only, hashed) ----
+    pub fn upsert_password_reset(&self, reset: &PasswordResetRecord) -> AppResult<()> {
+        self.ensure_available()?;
+        let encoded = serde_json::to_string(reset).map_err(map_json)?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        {
+            let mut table = txn
+                .open_table(AUTH_PASSWORD_RESETS_TABLE)
+                .map_err(map_storage)?;
+            table
+                .insert(reset.token_hash.as_str(), encoded.as_str())
+                .map_err(map_storage)?;
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(())
+    }
+
+    pub fn get_password_reset(&self, token_hash: &str) -> AppResult<Option<PasswordResetRecord>> {
+        self.get_item(AUTH_PASSWORD_RESETS_TABLE, token_hash)
+    }
+
+    // ---- Passkey Credentials & Challenges (local-only) ----
+    pub fn upsert_passkey(&self, passkey: &PasskeyCredentialRecord) -> AppResult<()> {
+        self.ensure_available()?;
+        let encoded = serde_json::to_string(passkey).map_err(map_json)?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        {
+            let mut table = txn.open_table(AUTH_PASSKEYS_TABLE).map_err(map_storage)?;
+            table
+                .insert(passkey.passkey_id.as_str(), encoded.as_str())
+                .map_err(map_storage)?;
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(())
+    }
+
+    pub fn get_passkey(&self, passkey_id: &str) -> AppResult<Option<PasskeyCredentialRecord>> {
+        self.get_item(AUTH_PASSKEYS_TABLE, passkey_id)
+    }
+
+    pub fn list_passkeys_for_user(&self, user_id: &str) -> AppResult<Vec<PasskeyCredentialRecord>> {
+        let mut items: Vec<PasskeyCredentialRecord> = self
+            .list_items::<PasskeyCredentialRecord>(AUTH_PASSKEYS_TABLE)?
+            .into_iter()
+            .filter(|p| p.user_id == user_id && !p.revoked)
+            .collect();
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
+    pub fn upsert_passkey_challenge(&self, challenge: &PasskeyChallenge) -> AppResult<()> {
+        self.ensure_available()?;
+        let encoded = serde_json::to_string(challenge).map_err(map_json)?;
+        let txn = self.db.begin_write().map_err(map_storage)?;
+        {
+            let mut table = txn
+                .open_table(AUTH_PASSKEY_CHALLENGES_TABLE)
+                .map_err(map_storage)?;
+            table
+                .insert(challenge.challenge_id.as_str(), encoded.as_str())
+                .map_err(map_storage)?;
+        }
+        txn.commit().map_err(map_storage)?;
+        Ok(())
+    }
+
+    pub fn get_passkey_challenge(&self, challenge_id: &str) -> AppResult<Option<PasskeyChallenge>> {
+        self.get_item(AUTH_PASSKEY_CHALLENGES_TABLE, challenge_id)
     }
 }
 
