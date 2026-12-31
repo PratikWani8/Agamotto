@@ -5,6 +5,14 @@ import { TooltipProvider } from '@/components/ui/interactive';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { SettingsProvider } from '@/hooks/SettingsContext';
 import { RealtimeProvider } from '@/hooks/RealtimeContext';
+import { AuthProvider } from '@/auth/AuthContext';
+import { ProtectedRoute } from '@/auth/ProtectedRoute';
+import { LoginPage } from '@/auth/LoginPage';
+import { RegisterPage } from '@/auth/RegisterPage';
+import { MfaChallengePage } from '@/auth/MfaChallengePage';
+import { ForgotPasswordPage } from '@/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from '@/auth/ResetPasswordPage';
+import { SecuritySettingsPage } from '@/auth/SecuritySettingsPage';
 import { AppLayout } from '@/layouts/AppLayout';
 import { LandingPage } from '@/landing/LandingPage';
 import { DashboardPage } from '@/pages/DashboardPage';
@@ -35,31 +43,45 @@ export default function App() {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <SettingsProvider>
-          <RealtimeProvider>
-            <TooltipProvider>
-              <BrowserRouter>
-                <Routes>
-                  <Route path="/" element={<LandingPage />} />
-                  <Route element={<AppLayout />}>
-                    <Route path="/dashboard" element={<DashboardPage />} />
-                    <Route path="/monitoring" element={<LiveMonitoringPage />} />
-                    <Route path="/agents" element={<AgentsPage />} />
-                    <Route path="/sessions" element={<SessionsPage />} />
-                    <Route path="/lineage" element={<LineagePage />} />
-                    <Route path="/decisions" element={<DecisionsPage />} />
-                    <Route path="/approvals" element={<ApprovalsPage />} />
-                    <Route path="/sources" element={<SourcesPage />} />
-                    <Route path="/policies" element={<PoliciesPage />} />
-                    <Route path="/audit" element={<AuditLogsPage />} />
-                    <Route path="/integrations" element={<IntegrationsPage />} />
-                    <Route path="/settings" element={<SettingsPage />} />
-                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
-                  </Route>
-                </Routes>
-              </BrowserRouter>
-              <Toaster position="bottom-right" richColors closeButton />
-            </TooltipProvider>
-          </RealtimeProvider>
+          <AuthProvider>
+            <RealtimeProvider>
+              <TooltipProvider>
+                <BrowserRouter>
+                  <Routes>
+                    <Route path="/" element={<LandingPage />} />
+                    <Route path="/auth/login" element={<LoginPage />} />
+                    <Route path="/auth/register" element={<RegisterPage />} />
+                    <Route path="/auth/mfa" element={<MfaChallengePage />} />
+                    <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
+                    <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
+                    <Route
+                      element={
+                        <ProtectedRoute>
+                          <AppLayout />
+                        </ProtectedRoute>
+                      }
+                    >
+                      <Route path="/dashboard" element={<DashboardPage />} />
+                      <Route path="/monitoring" element={<LiveMonitoringPage />} />
+                      <Route path="/agents" element={<AgentsPage />} />
+                      <Route path="/sessions" element={<SessionsPage />} />
+                      <Route path="/lineage" element={<LineagePage />} />
+                      <Route path="/decisions" element={<DecisionsPage />} />
+                      <Route path="/approvals" element={<ApprovalsPage />} />
+                      <Route path="/sources" element={<SourcesPage />} />
+                      <Route path="/policies" element={<PoliciesPage />} />
+                      <Route path="/audit" element={<AuditLogsPage />} />
+                      <Route path="/integrations" element={<IntegrationsPage />} />
+                      <Route path="/settings" element={<SettingsPage />} />
+                      <Route path="/security-settings" element={<SecuritySettingsPage />} />
+                      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                    </Route>
+                  </Routes>
+                </BrowserRouter>
+                <Toaster position="bottom-right" richColors closeButton />
+              </TooltipProvider>
+            </RealtimeProvider>
+          </AuthProvider>
         </SettingsProvider>
       </QueryClientProvider>
     </ErrorBoundary>
