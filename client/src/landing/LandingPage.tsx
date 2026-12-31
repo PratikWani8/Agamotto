@@ -17,6 +17,7 @@ import './landing.css';
 
 export function LandingPage() {
   const [webgpuFailed, setWebgpuFailed] = useState(false);
+  const [pastHero, setPastHero] = useState(false);
 
   const handleAeroError = useCallback((error: Error) => {
     console.warn('[AeroShards] WebGPU unavailable, using static backdrop:', error.message);
@@ -26,8 +27,20 @@ export function LandingPage() {
   useEffect(() => {
     document.documentElement.classList.add('ag-landing-scroll');
     document.title = 'Agamotto — Security Verification Layer for AI Coding Agents';
+
+    const onScroll = () => {
+      const hero = document.getElementById('top');
+      const threshold = hero ? hero.offsetHeight * 0.65 : window.innerHeight * 0.65;
+      setPastHero(window.scrollY > threshold);
+    };
+
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
     return () => {
       document.documentElement.classList.remove('ag-landing-scroll');
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
     };
   }, []);
 
@@ -64,6 +77,16 @@ export function LandingPage() {
             />
           )}
         </div>
+
+        {/* Smooth backdrop blur overlay activated after scrolling past the hero section */}
+        <div
+          aria-hidden="true"
+          className={`fixed inset-0 z-[1] pointer-events-none transition-all duration-500 ease-out ${
+            pastHero
+              ? 'bg-[#09090D]/30 backdrop-blur-[3px] opacity-100'
+              : 'bg-[#09090D]/0 backdrop-blur-0 opacity-0'
+          }`}
+        />
 
         <Navbar />
 
