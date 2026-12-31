@@ -32,7 +32,7 @@ export const navGroups: NavGroup[] = [
     items: [
       {
         label: 'Dashboard',
-        path: '/',
+        path: '/dashboard',
         icon: LayoutDashboard,
         description: 'Security telemetry and posture overview',
       },
@@ -124,9 +124,9 @@ export const navGroups: NavGroup[] = [
 export const allNavItems: NavItem[] = navGroups.flatMap((g) => g.items);
 
 export function findNavItem(pathname: string): NavItem {
-  if (pathname === '/') return allNavItems[0];
+  if (pathname === '/dashboard' || pathname === '/') return allNavItems[0];
   return (
-    allNavItems.find((item) => item.path !== '/' && pathname.startsWith(item.path)) ??
+    allNavItems.find((item) => item.path !== '/dashboard' && pathname.startsWith(item.path)) ??
     allNavItems[0]
   );
 }
