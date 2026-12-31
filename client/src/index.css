@@ -1,0 +1,162 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Agamotto Core Palette — inspired by soft neutral lavender & mauve aesthetic */
+    --ag-bg: #F5F4F7;
+    --ag-surface: #FFFFFF;
+    --ag-sidebar: #FFFFFF;
+    --ag-lavender: #655FA6;
+    --ag-lavender-soft: #EFEDF8;
+    --ag-mauve: #B1676A;
+    --ag-pink: #CAB6C2;
+    --ag-ink: #252433;
+    --ag-muted: #777483;
+    --ag-border: #E9E6ED;
+
+    /* shadcn/ui HSL design tokens */
+    --background: 260 15% 96%;
+    --foreground: 244 17% 17%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 244 17% 17%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 244 17% 17%;
+
+    --primary: 245 29% 51%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 256 26% 94%;
+    --secondary-foreground: 244 17% 17%;
+
+    --muted: 260 15% 94%;
+    --muted-foreground: 252 6% 48%;
+
+    --accent: 252 30% 94%;
+    --accent-foreground: 245 29% 40%;
+
+    --destructive: 356 64% 59%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 266 19% 92%;
+    --input: 266 19% 90%;
+    --ring: 245 29% 51%;
+
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --ag-bg: #14131B;
+    --ag-surface: #1C1B26;
+    --ag-sidebar: #181721;
+    --ag-lavender: #8A84CA;
+    --ag-lavender-soft: #262338;
+    --ag-mauve: #C98286;
+    --ag-pink: #9D8895;
+    --ag-ink: #F2F0F7;
+    --ag-muted: #9E9BAE;
+    --ag-border: #2B2938;
+
+    --background: 248 18% 9%;
+    --foreground: 257 25% 95%;
+
+    --card: 248 17% 13%;
+    --card-foreground: 257 25% 95%;
+
+    --popover: 248 17% 14%;
+    --popover-foreground: 257 25% 95%;
+
+    --primary: 245 39% 66%;
+    --primary-foreground: 248 22% 10%;
+
+    --secondary: 249 20% 18%;
+    --secondary-foreground: 257 25% 95%;
+
+    --muted: 249 17% 17%;
+    --muted-foreground: 249 10% 65%;
+
+    --accent: 249 24% 21%;
+    --accent-foreground: 257 35% 93%;
+
+    --destructive: 356 64% 62%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 250 15% 19%;
+    --input: 250 15% 21%;
+    --ring: 245 39% 66%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(119, 116, 131, 0.25);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(119, 116, 131, 0.42);
+}
+
+/* React Flow theme polish */
+.react-flow__controls {
+  border: 1px solid var(--ag-border) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(37, 36, 51, 0.06) !important;
+}
+
+.react-flow__controls-button {
+  background: var(--ag-surface) !important;
+  border-bottom: 1px solid var(--ag-border) !important;
+  color: var(--ag-ink) !important;
+  fill: var(--ag-ink) !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--ag-lavender-soft) !important;
+}
+
+.react-flow__minimap {
+  background: var(--ag-surface) !important;
+  border: 1px solid var(--ag-border) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 2px 10px rgba(37, 36, 51, 0.06) !important;
+}
+
+.react-flow__attribution {
+  display: none !important;
+}
