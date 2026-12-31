@@ -1,9 +1,11 @@
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::Json;
 use chrono::Utc;
 
 use crate::api::AppState;
 use crate::approvals::ApprovalService;
+use crate::auth::authorization::require_step_up;
+use crate::auth::models::AuthPrincipal;
 use crate::errors::{AgamottoError, AppResult};
 use crate::models::{
     ApiResponse, ApprovalActionRequest, ApprovalRecord, PaginatedResponse, PaginationQuery,
@@ -56,9 +58,11 @@ pub async fn get_approval(
 )]
 pub async fn approve_approval(
     State(state): State<AppState>,
+    Extension(principal): Extension<AuthPrincipal>,
     Path(id): Path<String>,
     Json(payload): Json<ApprovalActionRequest>,
 ) -> AppResult<Json<ApiResponse<ApprovalRecord>>> {
+    require_step_up(&principal, state.auth.config.step_up_ttl_seconds)?;
     let record = state
         .engine
         .approve_request(&id, &payload.reviewer, payload.note)?;
@@ -75,9 +79,11 @@ pub async fn approve_approval(
 )]
 pub async fn reject_approval(
     State(state): State<AppState>,
+    Extension(principal): Extension<AuthPrincipal>,
     Path(id): Path<String>,
     Json(payload): Json<ApprovalActionRequest>,
 ) -> AppResult<Json<ApiResponse<ApprovalRecord>>> {
+    require_step_up(&principal, state.auth.config.step_up_ttl_seconds)?;
     let record = state
         .engine
         .reject_request(&id, &payload.reviewer, payload.note)?;

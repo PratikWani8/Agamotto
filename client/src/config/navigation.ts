@@ -5,6 +5,7 @@ import {
   GitBranch,
   History,
   LayoutDashboard,
+  Lock,
   Plug,
   Scale,
   ScrollText,
@@ -110,6 +111,12 @@ export const navGroups: NavGroup[] = [
         path: '/integrations',
         icon: Plug,
         description: 'Claude Code & Antigravity hook setup',
+      },
+      {
+        label: 'Account Security',
+        path: '/security-settings',
+        icon: Lock,
+        description: 'MFA, recovery codes, passkeys, and sessions',
       },
       {
         label: 'Settings',

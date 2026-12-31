@@ -2,7 +2,235 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+
 use crate::errors::{AgamottoError, AppResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieSameSiteMode {
+    Lax,
+    Strict,
+    None,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthConfig {
+    pub enabled: bool,
+    pub is_production: bool,
+    /// 32-byte AES-256-GCM key used to encrypt TOTP MFA secrets at rest.
+    /// Kept strictly outside redb and MongoDB.
+    pub encryption_key: Option<[u8; 32]>,
+    pub initial_admin_email: Option<String>,
+    pub initial_admin_password: Option<String>,
+    pub initial_admin_name: String,
+    pub allow_open_registration: bool,
+    pub session_ttl_seconds: i64,
+    pub session_idle_timeout_seconds: i64,
+    pub step_up_ttl_seconds: i64,
+    pub cookie_secure: bool,
+    pub cookie_name: String,
+    pub cookie_samesite: CookieSameSiteMode,
+    pub mfa_issuer: String,
+    pub mfa_challenge_ttl_seconds: i64,
+    pub password_reset_ttl_seconds: i64,
+    pub auth_rate_limit_per_minute: u64,
+    pub login_max_attempts: u32,
+    pub login_lockout_seconds: i64,
+    pub webauthn_rp_id: String,
+    pub webauthn_rp_origin: String,
+    pub webauthn_rp_name: String,
+}
+
+impl AuthConfig {
+    pub fn from_env(is_loopback: bool) -> AppResult<Self> {
+        let app_env = std::env::var("APP_ENV")
+            .unwrap_or_else(|_| "development".to_string())
+            .trim()
+            .to_ascii_lowercase();
+        let is_production = matches!(app_env.as_str(), "production" | "prod");
+
+        let enabled = parse_env_bool("AUTH_ENABLED", true);
+        let encryption_key = parse_encryption_key("AUTH_ENCRYPTION_KEY")?;
+
+        let initial_admin_email = optional_trimmed_env("INITIAL_ADMIN_EMAIL");
+        let initial_admin_password = optional_trimmed_env("INITIAL_ADMIN_PASSWORD");
+        let initial_admin_name = std::env::var("INITIAL_ADMIN_NAME")
+            .unwrap_or_else(|_| "Agamotto Administrator".to_string())
+            .trim()
+            .to_string();
+
+        let allow_open_registration = parse_env_bool("ALLOW_OPEN_REGISTRATION", true);
+        let session_ttl_seconds = parse_env_i64("SESSION_TTL_SECONDS", 86_400)?;
+        let session_idle_timeout_seconds = parse_env_i64("SESSION_IDLE_TIMEOUT_SECONDS", 1_800)?;
+        let step_up_ttl_seconds = parse_env_i64("STEP_UP_TTL_SECONDS", 300)?;
+
+        // Always force Secure cookies in production.
+        let cookie_secure = if is_production {
+            true
+        } else {
+            parse_env_bool("COOKIE_SECURE", false)
+        };
+
+        let cookie_name = std::env::var("COOKIE_NAME")
+            .unwrap_or_else(|_| "agamotto_session".to_string())
+            .trim()
+            .to_string();
+        if cookie_name.is_empty() {
+            return Err(AgamottoError::Config("COOKIE_NAME cannot be empty".into()));
+        }
+
+        let samesite_raw = std::env::var("COOKIE_SAMESITE")
+            .unwrap_or_else(|_| "Lax".to_string())
+            .trim()
+            .to_ascii_lowercase();
+        let cookie_samesite = match samesite_raw.as_str() {
+            "lax" => CookieSameSiteMode::Lax,
+            "strict" => CookieSameSiteMode::Strict,
+            "none" => CookieSameSiteMode::None,
+            _ => {
+                return Err(AgamottoError::Config(format!(
+                    "Invalid COOKIE_SAMESITE value: '{samesite_raw}' (expected Lax, Strict, or None)"
+                )));
+            }
+        };
+
+        if cookie_samesite == CookieSameSiteMode::None && !cookie_secure {
+            return Err(AgamottoError::Config(
+                "COOKIE_SAMESITE=None requires COOKIE_SECURE=true".into(),
+            ));
+        }
+
+        let mfa_issuer = std::env::var("MFA_ISSUER")
+            .unwrap_or_else(|_| "Agamotto".to_string())
+            .trim()
+            .to_string();
+        let mfa_challenge_ttl_seconds = parse_env_i64("MFA_CHALLENGE_TTL_SECONDS", 300)?;
+        let password_reset_ttl_seconds = parse_env_i64("PASSWORD_RESET_TTL_SECONDS", 900)?;
+        let auth_rate_limit_per_minute = parse_env_u64("AUTH_RATE_LIMIT_PER_MINUTE", 20)?;
+        let login_max_attempts = parse_env_u64("LOGIN_MAX_ATTEMPTS", 5)? as u32;
+        let login_lockout_seconds = parse_env_i64("LOGIN_LOCKOUT_SECONDS", 900)?;
+
+        let webauthn_rp_id = std::env::var("WEBAUTHN_RP_ID")
+            .unwrap_or_else(|_| "localhost".to_string())
+            .trim()
+            .to_string();
+        let webauthn_rp_origin = std::env::var("WEBAUTHN_RP_ORIGIN")
+            .unwrap_or_else(|_| "http://localhost:5173".to_string())
+            .trim()
+            .to_string();
+        let webauthn_rp_name = std::env::var("WEBAUTHN_RP_NAME")
+            .unwrap_or_else(|_| "Agamotto Security Console".to_string())
+            .trim()
+            .to_string();
+
+        let cfg = Self {
+            enabled,
+            is_production,
+            encryption_key,
+            initial_admin_email,
+            initial_admin_password,
+            initial_admin_name,
+            allow_open_registration,
+            session_ttl_seconds,
+            session_idle_timeout_seconds,
+            step_up_ttl_seconds,
+            cookie_secure,
+            cookie_name,
+            cookie_samesite,
+            mfa_issuer,
+            mfa_challenge_ttl_seconds,
+            password_reset_ttl_seconds,
+            auth_rate_limit_per_minute,
+            login_max_attempts,
+            login_lockout_seconds,
+            webauthn_rp_id,
+            webauthn_rp_origin,
+            webauthn_rp_name,
+        };
+        cfg.validate(is_loopback)?;
+        Ok(cfg)
+    }
+
+    pub fn validate(&self, is_loopback: bool) -> AppResult<()> {
+        if !(60..=30 * 86_400).contains(&self.session_ttl_seconds) {
+            return Err(AgamottoError::Config(
+                "SESSION_TTL_SECONDS must be between 60 and 2592000".into(),
+            ));
+        }
+        if !(60..=self.session_ttl_seconds).contains(&self.session_idle_timeout_seconds) {
+            return Err(AgamottoError::Config(
+                "SESSION_IDLE_TIMEOUT_SECONDS must be between 60 and SESSION_TTL_SECONDS".into(),
+            ));
+        }
+        if !(30..=3_600).contains(&self.step_up_ttl_seconds) {
+            return Err(AgamottoError::Config(
+                "STEP_UP_TTL_SECONDS must be between 30 and 3600".into(),
+            ));
+        }
+        if self.login_max_attempts == 0 || self.login_max_attempts > 50 {
+            return Err(AgamottoError::Config(
+                "LOGIN_MAX_ATTEMPTS must be between 1 and 50".into(),
+            ));
+        }
+        if !(60..=86_400).contains(&self.login_lockout_seconds) {
+            return Err(AgamottoError::Config(
+                "LOGIN_LOCKOUT_SECONDS must be between 60 and 86400".into(),
+            ));
+        }
+        if self.is_production {
+            if !self.enabled {
+                return Err(AgamottoError::Config(
+                    "AUTH_ENABLED cannot be false when APP_ENV=production".into(),
+                ));
+            }
+            if self.encryption_key.is_none() {
+                return Err(AgamottoError::Config(
+                    "AUTH_ENCRYPTION_KEY (base64 32-byte key) is required when APP_ENV=production"
+                        .into(),
+                ));
+            }
+            if !self.cookie_secure {
+                return Err(AgamottoError::Config(
+                    "COOKIE_SECURE must be true when APP_ENV=production".into(),
+                ));
+            }
+        }
+        if !is_loopback && self.enabled && self.encryption_key.is_none() {
+            return Err(AgamottoError::Config(
+                "AUTH_ENCRYPTION_KEY is required on non-loopback bindings".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn for_testing(enabled: bool) -> Self {
+        Self {
+            enabled,
+            is_production: false,
+            encryption_key: Some([0x42u8; 32]),
+            initial_admin_email: None,
+            initial_admin_password: None,
+            initial_admin_name: "Test Admin".to_string(),
+            allow_open_registration: true,
+            session_ttl_seconds: 3_600,
+            session_idle_timeout_seconds: 1_800,
+            step_up_ttl_seconds: 300,
+            cookie_secure: false,
+            cookie_name: "agamotto_session".to_string(),
+            cookie_samesite: CookieSameSiteMode::Lax,
+            mfa_issuer: "Agamotto-Test".to_string(),
+            mfa_challenge_ttl_seconds: 300,
+            password_reset_ttl_seconds: 900,
+            auth_rate_limit_per_minute: 500,
+            login_max_attempts: 5,
+            login_lockout_seconds: 900,
+            webauthn_rp_id: "localhost".to_string(),
+            webauthn_rp_origin: "http://localhost:5173".to_string(),
+            webauthn_rp_name: "Agamotto Test".to_string(),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -22,6 +250,7 @@ pub struct AppConfig {
     pub hook_timeout_seconds: u64,
     pub mongo_sync_interval_seconds: u64,
     pub policy_version: String,
+    pub auth: AuthConfig,
 }
 
 impl AppConfig {
@@ -41,11 +270,7 @@ impl AppConfig {
             return Err(AgamottoError::Config("PORT must be greater than 0".into()));
         }
 
-        let mongodb_uri = std::env::var("MONGODB_URI")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-
+        let mongodb_uri = optional_trimmed_env("MONGODB_URI");
         let mongodb_database = std::env::var("MONGODB_DATABASE")
             .unwrap_or_else(|_| "agamotto".to_string())
             .trim()
@@ -76,21 +301,9 @@ impl AppConfig {
         }
 
         let allowed_workspaces = parse_workspaces_env();
-
-        let api_auth_token = std::env::var("API_AUTH_TOKEN")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-
-        let approval_auth_token = std::env::var("APPROVAL_AUTH_TOKEN")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-
-        let allow_unauthenticated_loopback = std::env::var("ALLOW_UNAUTHENTICATED_LOOPBACK")
-            .ok()
-            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
-            .unwrap_or(true);
+        let api_auth_token = optional_trimmed_env("API_AUTH_TOKEN");
+        let approval_auth_token = optional_trimmed_env("APPROVAL_AUTH_TOKEN");
+        let allow_unauthenticated_loopback = parse_env_bool("ALLOW_UNAUTHENTICATED_LOOPBACK", true);
 
         let max_request_body_bytes = parse_env_usize("MAX_REQUEST_BODY_BYTES", 1_048_576)?;
         if !(1024..=10 * 1024 * 1024).contains(&max_request_body_bytes) {
@@ -137,6 +350,8 @@ impl AppConfig {
             ));
         }
 
+        let auth = AuthConfig::from_env(host.is_loopback())?;
+
         let config = Self {
             host,
             port,
@@ -154,16 +369,16 @@ impl AppConfig {
             hook_timeout_seconds,
             mongo_sync_interval_seconds,
             policy_version,
+            auth,
         };
         config.validate()?;
         Ok(config)
     }
 
     pub fn validate(&self) -> AppResult<()> {
-        // Security invariant: never expose unauthenticated server on a non-loopback interface.
-        if !self.host.is_loopback() && self.api_auth_token.is_none() {
+        if !self.host.is_loopback() && self.api_auth_token.is_none() && !self.auth.enabled {
             return Err(AgamottoError::Config(
-                "Refusing to bind to non-loopback HOST without API_AUTH_TOKEN configured".into(),
+                "Refusing to bind to non-loopback HOST without authentication configured".into(),
             ));
         }
         if let Some(ref token) = self.api_auth_token {
@@ -180,11 +395,15 @@ impl AppConfig {
                 ));
             }
         }
-        if self.cors_origins.iter().any(|o| o == "*") && !self.host.is_loopback() {
-            return Err(AgamottoError::Config(
-                "Wildcard CORS_ORIGINS is disallowed on non-loopback bindings".into(),
-            ));
+        if self.cors_origins.iter().any(|o| o == "*") {
+            if !self.host.is_loopback() || self.auth.enabled {
+                return Err(AgamottoError::Config(
+                    "Wildcard CORS_ORIGINS is disallowed with cookie authentication or non-loopback bindings"
+                        .into(),
+                ));
+            }
         }
+        self.auth.validate(self.host.is_loopback())?;
         Ok(())
     }
 
@@ -200,10 +419,9 @@ impl AppConfig {
         self.local_data_dir.join("audit_chain.jsonl")
     }
 
-    /// Returns a safe representation without leaking credentials or auth tokens.
     pub fn redacted_summary(&self) -> String {
         format!(
-            "host={} port={} mongodb_configured={} mongodb_db={} data_dir={} cors={:?} policy_version={} api_auth={} approval_auth={} allow_unauth_loopback={}",
+            "host={} port={} mongodb_configured={} mongodb_db={} data_dir={} cors={:?} policy_version={} api_auth={} approval_auth={} auth_enabled={} prod={} enc_key={} allow_unauth_loopback={}",
             self.host,
             self.port,
             self.mongodb_uri.is_some(),
@@ -213,11 +431,16 @@ impl AppConfig {
             self.policy_version,
             self.api_auth_token.is_some(),
             self.approval_auth_token.is_some(),
+            self.auth.enabled,
+            self.auth.is_production,
+            self.auth.encryption_key.is_some(),
             self.allow_unauthenticated_loopback
         )
     }
 
-    /// Minimal config for unit/integration tests backed by a temp directory.
+    /// Minimal config for legacy non-auth unit/integration tests backed by a temp directory.
+    /// Interactive dashboard auth defaults to disabled in `for_testing` so existing security
+    /// engine tests remain unchanged; dedicated auth tests explicitly use `for_auth_testing`.
     pub fn for_testing(data_dir: PathBuf, allowed_workspaces: Vec<PathBuf>) -> Self {
         Self {
             host: IpAddr::from_str("127.0.0.1").unwrap(),
@@ -236,8 +459,48 @@ impl AppConfig {
             hook_timeout_seconds: 10,
             mongo_sync_interval_seconds: 60,
             policy_version: "1.0.0".to_string(),
+            auth: AuthConfig::for_testing(false),
         }
     }
+
+    pub fn for_auth_testing(data_dir: PathBuf, allowed_workspaces: Vec<PathBuf>) -> Self {
+        let mut cfg = Self::for_testing(data_dir, allowed_workspaces);
+        cfg.auth = AuthConfig::for_testing(true);
+        cfg.allow_unauthenticated_loopback = false;
+        cfg
+    }
+}
+
+fn optional_trimmed_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn parse_env_bool(name: &str, default: bool) -> bool {
+    std::env::var(name)
+        .ok()
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+        .unwrap_or(default)
+}
+
+fn parse_encryption_key(name: &str) -> AppResult<Option<[u8; 32]>> {
+    let Some(raw) = optional_trimmed_env(name) else {
+        return Ok(None);
+    };
+    let bytes = if raw.len() == 64 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
+        hex::decode(&raw)
+            .map_err(|_| AgamottoError::Config(format!("Invalid hex encoding for {name}")))?
+    } else {
+        BASE64
+            .decode(&raw)
+            .map_err(|_| AgamottoError::Config(format!("Invalid base64 encoding for {name}")))?
+    };
+    let key: [u8; 32] = bytes.try_into().map_err(|_| {
+        AgamottoError::Config(format!("{name} must decode to exactly 32 bytes (256 bits)"))
+    })?;
+    Ok(Some(key))
 }
 
 fn parse_workspaces_env() -> Vec<PathBuf> {

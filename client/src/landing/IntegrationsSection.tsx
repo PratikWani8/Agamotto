@@ -5,7 +5,7 @@ import { Eyebrow, Reveal } from './motion';
 interface IntegrationItem {
   name: string;
   vendor: string;
-  status: 'Available' | 'Planned';
+  status: 'Available' | 'Planned' | 'Coming Soon';
   mechanism: string;
   notes: string;
 }

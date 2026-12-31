@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -7,10 +8,13 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+use crate::auth::sessions::is_session_valid;
 use crate::security::redaction::redact_json_value;
+use crate::storage::LocalLedger;
 
 const BROADCAST_CAPACITY: usize = 512;
 const HEARTBEAT_INTERVAL_SECS: u64 = 25;
+const SESSION_CHECK_INTERVAL_SECS: u64 = 15;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsEvent {
@@ -42,7 +46,6 @@ impl EventBroadcaster {
 
     pub fn emit(&self, event_name: impl Into<String>, data: serde_json::Value) {
         let event = WsEvent::new(event_name, data);
-        // Ignore SendError when no WebSocket clients are currently attached.
         let _ = self.sender.send(event);
     }
 
@@ -57,17 +60,32 @@ impl Default for EventBroadcaster {
     }
 }
 
-pub async fn ws_handler(ws: WebSocketUpgrade, broadcaster: EventBroadcaster) -> Response {
-    ws.on_upgrade(move |socket| handle_socket(socket, broadcaster))
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    broadcaster: EventBroadcaster,
+    ledger: Arc<LocalLedger>,
+    session_id: Option<String>,
+    idle_timeout_secs: i64,
+) -> Response {
+    ws.on_upgrade(move |socket| {
+        handle_socket(socket, broadcaster, ledger, session_id, idle_timeout_secs)
+    })
 }
 
-async fn handle_socket(socket: WebSocket, broadcaster: EventBroadcaster) {
+async fn handle_socket(
+    socket: WebSocket,
+    broadcaster: EventBroadcaster,
+    ledger: Arc<LocalLedger>,
+    session_id: Option<String>,
+    idle_timeout_secs: i64,
+) {
     let (mut sender, mut receiver) = socket.split();
     let mut rx = broadcaster.subscribe();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut session_check = tokio::time::interval(Duration::from_secs(SESSION_CHECK_INTERVAL_SECS));
+    session_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-    // Send initial connection acknowledgement event.
     let hello = WsEvent::new(
         "system.connected",
         serde_json::json!({
@@ -129,6 +147,25 @@ async fn handle_socket(socket: WebSocket, broadcaster: EventBroadcaster) {
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            _ = session_check.tick() => {
+                if let Some(ref sid) = session_id {
+                    let valid = ledger
+                        .get_auth_session(sid)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|s| is_session_valid(&s, Utc::now(), idle_timeout_secs));
+                    if !valid {
+                        let expired_evt = WsEvent::new(
+                            "auth.session.expired",
+                            serde_json::json!({ "reason": "Session revoked or expired" }),
+                        );
+                        if let Ok(encoded) = serde_json::to_string(&expired_evt) {
+                            let _ = sender.send(Message::Text(encoded.into())).await;
+                        }
+                        break;
+                    }
                 }
             }
             _ = heartbeat.tick() => {
