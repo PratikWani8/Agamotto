@@ -1,6 +1,18 @@
 import axios, { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import type { ApiErrorResponse, HealthResponse } from '@/types/api';
-import { getEffectiveApiBaseUrl, getEffectiveRootUrl, loadSettings } from '@/utils/settings';
+import { getEffectiveApiBaseUrl, getEffectiveRootUrl } from '@/utils/settings';
+
+// Strictly in-memory CSRF token (never stored in localStorage or sessionStorage).
+let inMemoryCsrfToken: string | null = null;
+let onUnauthorizedCallback: (() => void) | null = null;
+
+export function setInMemoryCsrfToken(token: string | null): void {
+  inMemoryCsrfToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedCallback = handler;
+}
 
 export class ApiClientError extends Error {
   public readonly status?: number;
@@ -79,17 +91,34 @@ function normalizeAxiosError(error: unknown): ApiClientError {
 
 function attachInterceptors(instance: AxiosInstance): AxiosInstance {
   instance.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-    const settings = loadSettings();
-    const token = settings.apiAuthToken.trim();
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    const method = (config.method ?? 'get').toUpperCase();
+    if (
+      inMemoryCsrfToken &&
+      (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE')
+    ) {
+      config.headers['X-CSRF-Token'] = inMemoryCsrfToken;
     }
     return config;
   });
 
   instance.interceptors.response.use(
     (response) => response,
-    (error) => Promise.reject(normalizeAxiosError(error))
+    (error) => {
+      const normalized = normalizeAxiosError(error);
+      const reqUrl = String((error as AxiosError)?.config?.url ?? '');
+      // Trigger session expiry handler only for non-auth-entry endpoints.
+      if (
+        normalized.status === 401 &&
+        !reqUrl.includes('/auth/login') &&
+        !reqUrl.includes('/auth/mfa/verify') &&
+        !reqUrl.includes('/auth/me') &&
+        !reqUrl.includes('/auth/step-up') &&
+        onUnauthorizedCallback
+      ) {
+        onUnauthorizedCallback();
+      }
+      return Promise.reject(normalized);
+    }
   );
 
   return instance;
@@ -98,6 +127,7 @@ function attachInterceptors(instance: AxiosInstance): AxiosInstance {
 export const apiClient = attachInterceptors(
   axios.create({
     timeout: 15000,
+    withCredentials: true,
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
