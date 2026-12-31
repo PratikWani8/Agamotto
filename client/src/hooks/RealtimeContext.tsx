@@ -6,6 +6,7 @@ import type { HealthResponse, WsEvent } from '@/types/api';
 import { getEffectiveWsUrl } from '@/utils/settings';
 import { queryKeys } from './queryKeys';
 import { useSettings } from './SettingsContext';
+import { useAuth } from '@/auth/AuthContext';
 
 export type WsConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
 
@@ -107,6 +108,8 @@ function toNotification(wsEvent: WsEvent): NotificationItem | null {
 export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const { settings } = useSettings();
+  const { authEnabled, authenticated, refreshAuth } = useAuth();
+  const canConnectWs = !authEnabled || authenticated;
 
   const healthQuery = useQuery({
     queryKey: [...queryKeys.health, settings.apiBaseUrlOverride],
@@ -165,6 +168,10 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
+    if (!canConnectWs) {
+      setWsStatus('disconnected');
+      return;
+    }
     let unmounted = false;
 
     const connect = () => {
@@ -193,6 +200,11 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           const parsed = JSON.parse(String(message.data)) as WsEvent;
           if (!parsed || typeof parsed.event !== 'string') return;
           if (parsed.event === 'system.pong') return;
+          if (parsed.event === 'auth.session.expired') {
+            void refreshAuth();
+            socket.close();
+            return;
+          }
 
           setLastEventAt(parsed.timestamp || new Date().toISOString());
           if (parsed.event !== 'system.connected') {
@@ -245,7 +257,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         wsRef.current = null;
       }
     };
-  }, [invalidateForEvent, reconnectSeed, settings.wsUrlOverride]);
+  }, [canConnectWs, invalidateForEvent, reconnectSeed, refreshAuth, settings.wsUrlOverride]);
 
   const clearLiveEvents = useCallback(() => setLiveEvents([]), []);
   const reconnectWs = useCallback(() => {
