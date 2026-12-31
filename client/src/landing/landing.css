@@ -1,0 +1,77 @@
+/* Scoped styles for the editorial Agamotto landing page so the Console theme remains isolated. */
+
+.ag-landing {
+  --lp-bg: transparent;
+  --lp-bg-alt: #111117;
+  --lp-surface: #14131c;
+  --lp-ink: #f4f1f8;
+  --lp-muted: #a5a1b1;
+  --lp-dim: #736f82;
+  --lp-violet: #8b78ff;
+  --lp-lavender: #b9a9ff;
+  --lp-success: #48c99a;
+  --lp-warning: #e8b45d;
+  --lp-danger: #f16f79;
+  --lp-border: #292633;
+
+  background-color: #09090d;
+  color: var(--lp-ink);
+  font-family: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
+  min-height: 100vh;
+  overflow-x: clip;
+  position: relative;
+}
+
+.ag-landing .font-serif-display {
+  font-family: 'Instrument Serif', Georgia, Cambria, serif;
+}
+
+.ag-landing-scroll {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-landing-scroll {
+    scroll-behavior: auto;
+  }
+}
+
+.ag-landing ::selection {
+  background: rgba(139, 120, 255, 0.35);
+  color: #f4f1f8;
+}
+
+.ag-hairline {
+  border-color: var(--lp-border);
+}
+
+.ag-editorial-rule {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(139, 120, 255, 0.35) 18%,
+    #292633 50%,
+    rgba(139, 120, 255, 0.25) 82%,
+    transparent 100%
+  );
+}
+
+@keyframes ag-dash-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.ag-dash-animate {
+  animation: ag-dash-flow 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-dash-animate {
+    animation: none;
+  }
+}
