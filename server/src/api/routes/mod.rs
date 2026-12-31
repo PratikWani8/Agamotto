@@ -1,7 +1,8 @@
-use axum::extract::{State, WebSocketUpgrade};
+use axum::extract::{Extension, State, WebSocketUpgrade};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use utoipa::OpenApi;
 
 use crate::api::handlers::{
     agents, approvals, audit, dashboard, decisions, files, health, hooks, integrations, lineage,
@@ -9,11 +10,27 @@ use crate::api::handlers::{
 };
 use crate::api::openapi::ApiDoc;
 use crate::api::AppState;
+use crate::auth::handlers as auth_handlers;
+use crate::auth::models::AuthPrincipal;
 use crate::websocket::ws_handler;
-use utoipa::OpenApi;
 
-async fn ws_route(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
-    ws_handler(ws, state.engine.broadcaster.clone()).await
+async fn ws_route(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    Extension(principal): Extension<AuthPrincipal>,
+) -> Response {
+    let session_id = match principal {
+        AuthPrincipal::User { session_id, .. } => Some(session_id),
+        _ => None,
+    };
+    ws_handler(
+        ws,
+        state.engine.broadcaster.clone(),
+        state.engine.ledger.clone(),
+        session_id,
+        state.auth.config.session_idle_timeout_seconds,
+    )
+    .await
 }
 
 async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
@@ -21,9 +38,55 @@ async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
 }
 
 pub fn build_api_routes() -> Router<AppState> {
+    let auth_routes = Router::new()
+        .route("/register", post(auth_handlers::register))
+        .route("/login", post(auth_handlers::login))
+        .route("/logout", post(auth_handlers::logout))
+        .route("/logout-all", post(auth_handlers::logout_all))
+        .route("/me", get(auth_handlers::me))
+        .route("/mfa/enroll", post(auth_handlers::mfa_enroll))
+        .route("/mfa/verify", post(auth_handlers::mfa_verify))
+        .route("/mfa/disable", post(auth_handlers::mfa_disable))
+        .route(
+            "/mfa/recovery-codes",
+            post(auth_handlers::mfa_recovery_codes),
+        )
+        .route("/sessions", get(auth_handlers::list_sessions))
+        .route("/sessions/{id}", delete(auth_handlers::delete_session))
+        .route("/password/change", post(auth_handlers::change_password))
+        .route("/password/forgot", post(auth_handlers::forgot_password))
+        .route("/password/reset", post(auth_handlers::reset_password))
+        .route("/step-up", post(auth_handlers::step_up))
+        .route("/passkeys", get(auth_handlers::list_passkeys))
+        .route("/passkeys/{id}", delete(auth_handlers::delete_passkey))
+        .route(
+            "/passkeys/register/start",
+            post(auth_handlers::passkey_register_start),
+        )
+        .route(
+            "/passkeys/register/finish",
+            post(auth_handlers::passkey_register_finish),
+        )
+        .route(
+            "/passkeys/login/start",
+            post(auth_handlers::passkey_login_start),
+        )
+        .route(
+            "/passkeys/login/finish",
+            post(auth_handlers::passkey_login_finish),
+        )
+        .route("/users", get(auth_handlers::list_users))
+        .route("/users/{id}/role", post(auth_handlers::update_user_role))
+        .route(
+            "/users/{id}/status",
+            post(auth_handlers::update_user_status),
+        );
+
     let v1 = Router::new()
         // OpenAPI
         .route("/openapi.json", get(openapi_json))
+        // Authentication & Authorization
+        .nest("/auth", auth_routes)
         // Dashboard
         .route(
             "/dashboard/overview",
