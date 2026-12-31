@@ -86,7 +86,7 @@ function SidebarContent({
                 <NavLink
                   key={item.path}
                   to={item.path}
-                  end={item.path === '/'}
+                  end={item.path === '/dashboard'}
                   onClick={onNavigate}
                   className={({ isActive }) =>
                     cn(
@@ -271,7 +271,7 @@ export function AppLayout() {
             {/* Breadcrumbs */}
             <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs min-w-0">
               <Link
-                to="/"
+                to="/dashboard"
                 className="hidden sm:inline text-muted-foreground hover:text-foreground transition-colors"
               >
                 Console
