@@ -30,7 +30,7 @@ const INTEGRATIONS: IntegrationItem[] = [
   {
     name: 'OpenAI Codex',
     vendor: 'OpenAI',
-    status: 'Planned',
+    status: 'Coming Soon',
     mechanism: 'Adapter interface planned on shared PreOperationEvent schema',
     notes:
       'Not yet implemented in this repository. Will reuse the same deterministic policy engine and cross-agent lineage store.',
