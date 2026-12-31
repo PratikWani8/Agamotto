@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
-import { ArrowUpRight, Menu, X } from 'lucide-react';
+import { ArrowUpRight, Github, Menu, X } from 'lucide-react';
 import { AgamottoMark } from './AgamottoMark';
-import { LANDING_NAV_ITEMS } from './constants';
+import { LANDING_NAV_ITEMS, REPO_URL } from './constants';
 import { EASE_EDITORIAL } from './motion';
 
 export function Navbar() {
@@ -126,7 +126,16 @@ export function Navbar() {
         </nav>
 
         {/* Right CTA */}
-        <div className="hidden items-center gap-4 lg:flex">
+        <div className="hidden items-center gap-3 lg:flex">
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Agamotto on GitHub"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#292633] bg-[#111117]/80 text-[#A5A1B1] transition-all hover:border-[#8B78FF]/60 hover:bg-[#8B78FF]/10 hover:text-[#F4F1F8]"
+          >
+            <Github className="h-4 w-4" />
+          </a>
           <Link
             to="/dashboard"
             className="group inline-flex items-center gap-2 rounded-full border border-[#292633] bg-[#111117]/80 px-4 py-2 text-[12.5px] font-medium text-[#F4F1F8] transition-all hover:border-[#8B78FF]/60 hover:bg-[#8B78FF]/10"
