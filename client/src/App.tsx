@@ -6,6 +6,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { SettingsProvider } from '@/hooks/SettingsContext';
 import { RealtimeProvider } from '@/hooks/RealtimeContext';
 import { AppLayout } from '@/layouts/AppLayout';
+import { LandingPage } from '@/landing/LandingPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { LiveMonitoringPage } from '@/pages/LiveMonitoringPage';
 import { AgentsPage } from '@/pages/AgentsPage';
@@ -38,8 +39,9 @@ export default function App() {
             <TooltipProvider>
               <BrowserRouter>
                 <Routes>
+                  <Route path="/" element={<LandingPage />} />
                   <Route element={<AppLayout />}>
-                    <Route path="/" element={<DashboardPage />} />
+                    <Route path="/dashboard" element={<DashboardPage />} />
                     <Route path="/monitoring" element={<LiveMonitoringPage />} />
                     <Route path="/agents" element={<AgentsPage />} />
                     <Route path="/sessions" element={<SessionsPage />} />
@@ -51,7 +53,7 @@ export default function App() {
                     <Route path="/audit" element={<AuditLogsPage />} />
                     <Route path="/integrations" element={<IntegrationsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
+                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
                   </Route>
                 </Routes>
               </BrowserRouter>
