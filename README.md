@@ -57,8 +57,6 @@ npm run dev
 
 Runs at `http://localhost:5173` and connects to `http://localhost:8000/api/v1` and `ws://localhost:8000/ws`.
 
-Open self-registration is enabled by default for local setup (`/auth/register`): the first account becomes `Administrator`, and subsequent self-registered accounts receive `ReadOnlyAuditor`.
-
 ## Documentation
 
 Full technical documentation lives in [`docs/README.md`](./docs/README.md), covering introduction, architecture, setup, security engine, integrations, API reference, authentication, frontend, database, development, operations, and threat modeling.
