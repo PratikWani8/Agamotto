@@ -43,7 +43,8 @@ export function loadSettings(): UserSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...defaultSettings };
     const parsed = JSON.parse(raw) as Partial<UserSettings>;
-    return { ...defaultSettings, ...parsed };
+    // Never restore authentication tokens from localStorage.
+    return { ...defaultSettings, ...parsed, apiAuthToken: '' };
   } catch {
     return { ...defaultSettings };
   }
@@ -51,16 +52,37 @@ export function loadSettings(): UserSettings {
 
 export function saveSettings(settings: UserSettings): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    // Strip apiAuthToken so secrets are never persisted in browser storage.
+    const { apiAuthToken: _ignored, ...safeSettings } = settings;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(safeSettings));
   } catch {
     // Ignore storage quota errors gracefully.
   }
 }
 
+function isAllowedHttpUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedWsUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'wss:' || u.protocol === 'ws:';
+  } catch {
+    return false;
+  }
+}
+
 export function getEffectiveApiBaseUrl(): string {
   const settings = loadSettings();
-  const base = (settings.apiBaseUrlOverride.trim() || DEFAULT_API_BASE_URL).replace(/\/+$/, '');
-  return base;
+  const override = settings.apiBaseUrlOverride.trim();
+  const candidate = override && isAllowedHttpUrl(override) ? override : DEFAULT_API_BASE_URL;
+  return candidate.replace(/\/+$/, '');
 }
 
 export function getEffectiveRootUrl(): string {
@@ -70,7 +92,8 @@ export function getEffectiveRootUrl(): string {
 
 export function getEffectiveWsUrl(): string {
   const settings = loadSettings();
-  return settings.wsUrlOverride.trim() || DEFAULT_WS_URL;
+  const override = settings.wsUrlOverride.trim();
+  return override && isAllowedWsUrl(override) ? override : DEFAULT_WS_URL;
 }
 
 export function applyTheme(theme: ThemeMode): void {
